@@ -1,0 +1,9 @@
+langchain-core
+langchain-groq
+python-dotenv
+pydantic
+langchain-text-splitters
+pymupdf
+pytesseract
+pillow
+streamlit
