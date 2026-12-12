@@ -11,7 +11,8 @@ from PIL import Image
 
 from src import config
 
-pytesseract.pytesseract.tesseract_cmd = config.TESSERACT_CMD
+if Path(config.TESSERACT_CMD).exists():
+    pytesseract.pytesseract.tesseract_cmd = config.TESSERACT_CMD
 
 
 @dataclass
@@ -21,6 +22,7 @@ class Bucata:
 
 
 # ------------------------------------------------------------ un singur PDF
+
 
 def citeste_pdf(date: bytes) -> str:
     """Extrage textul din PDF. Paginile fără text (imagini) trec prin OCR."""
@@ -57,8 +59,14 @@ def citeste_pdf_cu_cache(date: bytes) -> str:
 
 # ------------------------------------------------------------ mai multe fișiere
 
-def citeste_fisiere(fisiere: list[tuple[str, bytes]]) -> tuple[list[tuple[str, str]], list[str]]:
-    """Primește (nume, conținut) pentru fiecare fișier. Returnează documentele citite și avertismentele."""
+
+def citeste_fisiere(
+    fisiere: list[tuple[str, bytes]],
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Primește (nume, conținut) pentru fiecare fișier.
+
+    Returnează documentele citite și lista de avertismente.
+    """
     documente: list[tuple[str, str]] = []
     avertismente: list[str] = []
     for nume, date in fisiere:
@@ -101,10 +109,17 @@ def _deschide_zip(nume, date, documente, avertismente):
         for info in sorted(arhiva.infolist(), key=lambda i: i.filename):
             if info.is_dir() or info.filename.startswith("__MACOSX"):
                 continue
-            _adauga_fisier(f"{nume}/{info.filename}", arhiva.read(info), documente, avertismente, in_arhiva=True)
+            _adauga_fisier(
+                f"{nume}/{info.filename}",
+                arhiva.read(info),
+                documente,
+                avertismente,
+                in_arhiva=True,
+            )
 
 
 # ------------------------------------------------------------ împărțire în bucăți
+
 
 def imparte_in_bucati(text: str) -> list[str]:
     """Taie textul în bucăți de ~CHUNK_SIZE caractere."""

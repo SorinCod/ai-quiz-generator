@@ -1,4 +1,5 @@
 import random
+from typing import Callable
 
 from groq import RateLimitError
 
@@ -6,8 +7,6 @@ from src import config, prompts
 from src.ingestion import Bucata
 from src.llm import get_llm
 from src.schemas import Intrebare, IntrebareQuiz, SetIntrebari, Verdict
-
-from typing import Callable
 
 FRAZE_INTERZISE = (
     "conform textului",
@@ -57,10 +56,12 @@ def amesteca(q: IntrebareQuiz, rng: random.Random) -> IntrebareQuiz:
     """Amestecă variantele și recalculează unde a ajuns răspunsul corect."""
     ordine = list(range(len(q.variante)))
     rng.shuffle(ordine)
-    return q.model_copy(update={
-        "variante": [q.variante[i] for i in ordine],
-        "index_corect": ordine.index(q.index_corect),
-    })
+    return q.model_copy(
+        update={
+            "variante": [q.variante[i] for i in ordine],
+            "index_corect": ordine.index(q.index_corect),
+        }
+    )
 
 
 def are_fraze_interzise(q: Intrebare) -> bool:
@@ -71,12 +72,14 @@ def are_fraze_interzise(q: Intrebare) -> bool:
 
 def verifica(verificator, q: Intrebare, text: str) -> Verdict:
     """Al doilea LLM judecă întrebarea."""
-    return verificator.invoke({
-        "text": text,
-        "enunt": q.enunt,
-        "variante": "\n".join(f"{chr(65 + i)}. {v}" for i, v in enumerate(q.variante)),
-        "corecta": f"{chr(65 + q.index_corect)}. {q.variante[q.index_corect]}",
-    })
+    return verificator.invoke(
+        {
+            "text": text,
+            "enunt": q.enunt,
+            "variante": "\n".join(f"{chr(65 + i)}. {v}" for i, v in enumerate(q.variante)),
+            "corecta": f"{chr(65 + q.index_corect)}. {q.variante[q.index_corect]}",
+        }
+    )
 
 
 def genereaza_quiz(
@@ -84,9 +87,15 @@ def genereaza_quiz(
     total: int,
     progres: Callable[[float, str], None] | None = None,
 ) -> list[IntrebareQuiz]:
-    """Tot materialul -> quiz cu `total` întrebări verificate, fără duplicate, cu variantele amestecate."""
+    """Tot materialul -> quiz cu `total` întrebări verificate.
+
+    Întrebările sunt fără duplicate și au variantele amestecate.
+    `progres(fractie, mesaj)` e apelată după fiecare bucată; implicit afișează în terminal.
+    """
     if progres is None:
-        progres = lambda fractie, mesaj: print(mesaj)
+
+        def progres(fractie: float, mesaj: str) -> None:
+            print(mesaj)
 
     chain = construieste_chain().with_retry(stop_after_attempt=3)
     verificator = construieste_verificator().with_retry(stop_after_attempt=2)
@@ -99,7 +108,10 @@ def genereaza_quiz(
     plan = planifica(bucati, total)
     for i, (bucata, n) in enumerate(plan, start=1):
         n_tinta = n + restanta
-        progres((i - 1) / len(plan), f"[{i}/{len(plan)}] Generez {n_tinta} întrebări din {bucata.sursa}...")
+        progres(
+            (i - 1) / len(plan),
+            f"[{i}/{len(plan)}] Generez {n_tinta} întrebări din {bucata.sursa}...",
+        )
         try:
             deja = "\n".join(f"- {q.enunt}" for q in quiz) or "(niciuna încă)"
             rezultat = chain.invoke({"text": bucata.text, "n": n_tinta + 1, "deja_generate": deja})
