@@ -3,6 +3,7 @@ from pathlib import Path
 import streamlit as st
 
 from src import config
+from src.export import exporta_pdf
 from src.generator import genereaza_quiz
 from src.ingestion import citeste_fisiere, imparte_documente
 from src.repository import QuizRepository
@@ -40,9 +41,10 @@ st.session_state.setdefault("generare_in_curs", False)
 in_curs = st.session_state["generare_in_curs"]
 
 
-def deschide_quiz(quiz_id: int, intrebari) -> None:
+def deschide_quiz(quiz_id: int, intrebari, titlu: str) -> None:
     """Pune un quiz în session_state, pregătit pentru o încercare nouă."""
     st.session_state["quiz"] = intrebari
+    st.session_state["quiz_titlu"] = titlu
     st.session_state["quiz_id"] = quiz_id
     st.session_state["incercare"] = 0
     st.session_state["trimis"] = False
@@ -51,6 +53,12 @@ def deschide_quiz(quiz_id: int, intrebari) -> None:
 def anunta(tip: str, text: str) -> None:
     """Păstrează un mesaj ca să fie afișat și după st.rerun()."""
     st.session_state.setdefault("mesaje", []).append((tip, text))
+
+
+def nume_fisier(titlu: str) -> str:
+    """Transformă titlul quiz-ului într-un nume de fișier sigur."""
+    curat = "".join(c if c.isalnum() or c in " -_" else "_" for c in titlu).strip()
+    return curat or "quiz"
 
 
 def titlu_automat(nume_fisiere: list[str]) -> str:
@@ -63,7 +71,7 @@ def ruleaza_generarea(fisiere, titlu: str, numar_intrebari: int) -> None:
     """Citește fișierele, generează quiz-ul, îl salvează și îl deschide."""
     try:
         with st.status("Generez quiz-ul...", expanded=True) as status:
-            st.write("Citesc fișierele (prima dată poate dura, din cauza OCR-ului)...")
+            st.write("Citesc fișierele...")
             documente, avertismente = citeste_fisiere([(f.name, f.getvalue()) for f in fisiere])
             for avertisment in avertismente:
                 st.warning(avertisment)
@@ -89,7 +97,7 @@ def ruleaza_generarea(fisiere, titlu: str, numar_intrebari: int) -> None:
             quiz_id = repo.adauga(titlu_final, quiz)
             status.update(label="Gata", state="complete")
 
-        deschide_quiz(quiz_id, quiz)
+        deschide_quiz(quiz_id, quiz, titlu_final)
         anunta("success", f"Quiz salvat: {titlu_final} ({len(quiz)} întrebări)")
     except Exception as e:
         anunta("error", f"Generarea a eșuat: {e}")
@@ -108,11 +116,17 @@ with st.sidebar:
     for q in salvate:
         col_deschide, col_sterge = st.columns([5, 1])
         eticheta = f"{q['titlu']}  \n{q['nr_intrebari']} întrebări · {q['creat_la']}"
-        if col_deschide.button(eticheta, key=f"deschide_{q['id']}", use_container_width=True, disabled=in_curs):
-            deschide_quiz(q["id"], repo.citeste(q["id"]))
+        if col_deschide.button(
+            eticheta, key=f"deschide_{q['id']}", use_container_width=True, disabled=in_curs
+        ):
+            deschide_quiz(q["id"], repo.citeste(q["id"]), q["titlu"])
             st.rerun()
         if col_sterge.button(
-            "", icon=":material/close:", key=f"sterge_{q['id']}", help="Șterge quiz-ul", disabled=in_curs
+            "",
+            icon=":material/close:",
+            key=f"sterge_{q['id']}",
+            help="Șterge quiz-ul",
+            disabled=in_curs,
         ):
             repo.sterge(q["id"])
             if st.session_state.get("quiz_id") == q["id"]:
@@ -144,12 +158,19 @@ titlu = st.text_input(
 
 col_numar, col_buton = st.columns([3, 1], vertical_alignment="bottom")
 numar_intrebari = col_numar.slider(
-    "Număr de întrebări", min_value=5, max_value=30, value=10, step=1,
-    key="numar_intrebari", disabled=in_curs,
+    "Număr de întrebări",
+    min_value=5,
+    max_value=30,
+    value=10,
+    step=1,
+    key="numar_intrebari",
+    disabled=in_curs,
 )
 
 if not in_curs:
-    if col_buton.button("Generează quiz", type="primary", disabled=not fisiere, use_container_width=True):
+    if col_buton.button(
+        "Generează quiz", type="primary", disabled=not fisiere, use_container_width=True
+    ):
         st.session_state["generare_in_curs"] = True
         st.rerun()
 else:
@@ -170,6 +191,18 @@ if quiz:
     st.divider()
     quiz_id = st.session_state["quiz_id"]
     incercare = st.session_state["incercare"]
+    titlu_quiz = st.session_state["quiz_titlu"]
+
+    col_titlu, col_pdf = st.columns([3, 1], vertical_alignment="center")
+    col_titlu.subheader(titlu_quiz)
+    col_pdf.download_button(
+        "Descarcă PDF",
+        data=exporta_pdf(titlu_quiz, quiz),
+        file_name=f"{nume_fisier(titlu_quiz)}.pdf",
+        mime="application/pdf",
+        icon=":material/picture_as_pdf:",
+        use_container_width=True,
+    )
 
     with st.form(f"formular_{quiz_id}_{incercare}"):
         alegeri = []
