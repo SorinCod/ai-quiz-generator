@@ -2,7 +2,7 @@ from src.llm import get_llm
 
 llm = get_llm()
 
-raspuns = llm.invoke("Ce este normalizarea unei baze de date? Răspunde în 2 propoziții.")
+response = llm.invoke("What is database normalization? Answer in 2 sentences.")
 
-print(type(raspuns))
-print(raspuns.content)
+print(type(response))
+print(response.content)

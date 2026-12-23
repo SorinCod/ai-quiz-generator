@@ -5,12 +5,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Modele
+# Models
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_MODEL_VERIFICARE = os.getenv("GROQ_MODEL_VERIFICARE", "openai/gpt-oss-20b")
+GROQ_VERIFIER_MODEL = os.getenv("GROQ_VERIFIER_MODEL", "openai/gpt-oss-20b")
 TEMPERATURE = 0.3
 
-# Împărțirea textului
+# Text splitting
 CHUNK_SIZE = 3000
 CHUNK_OVERLAP = 200
 MIN_CHUNK_CHARS = 300

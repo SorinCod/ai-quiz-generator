@@ -1,47 +1,48 @@
 from pathlib import Path
 
 from src.repository import QuizRepository
-from src.schemas import IntrebareQuiz
+from src.schemas import QuizQuestion
 
-cale_test = Path("data/test_quiz.db")
-cale_test.unlink(missing_ok=True)  # pornim mereu de la o bază goală
+test_path = Path("data/test_quiz.db")
+test_path.unlink(missing_ok=True)  # always start from an empty database
 
-repo = QuizRepository(cale_test)
+repo = QuizRepository(test_path)
 
-intrebari = [
-    IntrebareQuiz(
-        enunt="Care componentă Android partajează date între aplicații?",
-        variante=["Service", "ContentProvider", "Activity", "BroadcastReceiver"],
-        index_corect=1,
-        explicatie="ContentProvider oferă acces standard la date partajate.",
-        sursa="DAMCurs01.pdf",
+questions = [
+    # Kept in Romanian on purpose: it checks that diacritics survive the database round trip.
+    QuizQuestion(
+        question="Care componentă Android partajează date între aplicații?",
+        options=["Service", "ContentProvider", "Activity", "BroadcastReceiver"],
+        correct_index=1,
+        explanation="ContentProvider oferă acces standard la date partajate.",
+        source="DAMCurs01.pdf",
     ),
-    IntrebareQuiz(
-        enunt="Ce atribut face ca ScrollView să ocupe tot spațiul disponibil?",
-        variante=["android:scrollbars", "android:fillViewport", "android:layout_width", "android:gravity"],
-        index_corect=1,
-        explicatie="android:fillViewport=\"true\" extinde conținutul pe toată suprafața.",
-        sursa="DAMCurs03-04.pdf",
+    QuizQuestion(
+        question="Which attribute makes a ScrollView fill all the available space?",
+        options=["android:scrollbars", "android:fillViewport", "android:layout_width", "android:gravity"],
+        correct_index=1,
+        explanation="android:fillViewport=\"true\" stretches the content over the whole area.",
+        source="DAMCurs03-04.pdf",
     ),
 ]
 
-# 1. Salvare
-id1 = repo.adauga("Quiz de test DAM", intrebari)
-id2 = repo.adauga("Al doilea quiz", intrebari[:1])
-print(f"Salvate: id {id1} și id {id2}")
+# 1. Saving
+id1 = repo.add("DAM test quiz", questions)
+id2 = repo.add("Second quiz", questions[:1])
+print(f"Saved: id {id1} and id {id2}")
 
-# 2. Lista
-print("\nLista quiz-urilor:")
-for q in repo.citeste_toate():
+# 2. Listing
+print("\nSaved quizzes:")
+for q in repo.list_all():
     print(f"   {q}")
 
-# 3. Citire și comparare cu originalul
-citite = repo.citeste(id1)
-print(f"\nCitite din quiz-ul {id1}: {len(citite)} întrebări")
-print(f"Identice cu originalul: {citite == intrebari}")
-print(f"Diacritice păstrate: {citite[0].enunt}")
+# 3. Reading back and comparing with the original
+loaded = repo.get(id1)
+print(f"\nRead from quiz {id1}: {len(loaded)} questions")
+print(f"Identical to the original: {loaded == questions}")
+print(f"Diacritics preserved: {loaded[0].question}")
 
-# 4. Ștergere
-repo.sterge(id1)
-print(f"\nDupă ștergere, quiz-ul {id1} există? {repo.citeste(id1) is not None}")
-print(f"Au rămas {len(repo.citeste_toate())} quiz-uri")
+# 4. Deleting
+repo.delete(id1)
+print(f"\nAfter deleting, does quiz {id1} exist? {repo.get(id1) is not None}")
+print(f"{len(repo.list_all())} quizzes left")

@@ -4,11 +4,12 @@ from typing import Callable
 from groq import RateLimitError
 
 from src import config, prompts
-from src.ingestion import Bucata
+from src.ingestion import Chunk
 from src.llm import get_llm
-from src.schemas import Intrebare, IntrebareQuiz, SetIntrebari, Verdict
+from src.schemas import Question, QuizQuestion, QuestionSet, Verdict
 
-FRAZE_INTERZISE = (
+FORBIDDEN_PHRASES = (
+    # Romanian (the quiz follows the language of the source text)
     "conform textului",
     "în textul de mai sus",
     "în fragmentul",
@@ -22,138 +23,149 @@ FRAZE_INTERZISE = (
     "nu este enumerat",
     "nu este enumerată",
     "nu sunt enumerate",
+    # English
+    "according to the text",
+    "in the text above",
+    "in the passage",
+    "from the text",
+    "mentioned in the text",
+    "is not mentioned",
+    "are not mentioned",
+    "is not found",
+    "is not listed",
+    "are not listed",
 )
 
 
-def construieste_chain():
+def build_chain():
     llm = get_llm()
-    llm_structurat = llm.with_structured_output(SetIntrebari)
-    return prompts.GENERARE | llm_structurat
+    structured_llm = llm.with_structured_output(QuestionSet)
+    return prompts.GENERATION_PROMPT | structured_llm
 
 
-def construieste_verificator():
-    llm = get_llm(temperature=0, model=config.GROQ_MODEL_VERIFICARE)
-    return prompts.VERIFICARE | llm.with_structured_output(Verdict)
+def build_verifier():
+    llm = get_llm(temperature=0, model=config.GROQ_VERIFIER_MODEL)
+    return prompts.VERIFICATION_PROMPT | llm.with_structured_output(Verdict)
 
 
-def genereaza_intrebari(text: str, n: int = 3) -> SetIntrebari:
-    """O singură bucată de text -> n întrebări (folosită în test_generare.py)."""
-    chain = construieste_chain()
-    return chain.invoke({"text": text, "n": n, "deja_generate": "(niciuna încă)"})
+def generate_questions(text: str, n: int = 3) -> QuestionSet:
+    """A single chunk of text -> n questions (used in test_generation.py)."""
+    chain = build_chain()
+    return chain.invoke({"text": text, "n": n, "existing_questions": "(none yet)"})
 
 
-def planifica(bucati: list[Bucata], total: int) -> list[tuple[Bucata, int]]:
-    """Alege uniform bucățile din tot materialul și împarte întrebările între ele."""
-    k = min(len(bucati), total)
-    pas = len(bucati) / k
-    alese = [bucati[int((i + 0.5) * pas)] for i in range(k)]
+def plan(chunks: list[Chunk], total: int) -> list[tuple[Chunk, int]]:
+    """Picks chunks evenly from all the material and splits the questions between them."""
+    k = min(len(chunks), total)
+    step = len(chunks) / k
+    picked = [chunks[int((i + 0.5) * step)] for i in range(k)]
 
-    baza, rest = divmod(total, k)
-    return [(b, baza + (1 if i < rest else 0)) for i, b in enumerate(alese)]
+    base, remainder = divmod(total, k)
+    return [(c, base + (1 if i < remainder else 0)) for i, c in enumerate(picked)]
 
 
-def amesteca(q: IntrebareQuiz, rng: random.Random) -> IntrebareQuiz:
-    """Amestecă variantele și recalculează unde a ajuns răspunsul corect."""
-    ordine = list(range(len(q.variante)))
-    rng.shuffle(ordine)
+def shuffle_options(q: QuizQuestion, rng: random.Random) -> QuizQuestion:
+    """Shuffles the options and recomputes where the correct answer ended up."""
+    order = list(range(len(q.options)))
+    rng.shuffle(order)
     return q.model_copy(
         update={
-            "variante": [q.variante[i] for i in ordine],
-            "index_corect": ordine.index(q.index_corect),
+            "options": [q.options[i] for i in order],
+            "correct_index": order.index(q.correct_index),
         }
     )
 
 
-def are_fraze_interzise(q: Intrebare) -> bool:
-    """Filtru ieftin, fără LLM: prinde formulările interzise care au scăpat de prompt."""
-    enunt = q.enunt.lower()
-    return any(fraza in enunt for fraza in FRAZE_INTERZISE)
+def has_forbidden_phrases(q: Question) -> bool:
+    """Cheap filter, no LLM: catches forbidden wording that slipped past the prompt."""
+    question = q.question.lower()
+    return any(phrase in question for phrase in FORBIDDEN_PHRASES)
 
 
-def verifica(verificator, q: Intrebare, text: str) -> Verdict:
-    """Al doilea LLM judecă întrebarea."""
-    return verificator.invoke(
+def verify(verifier, q: Question, text: str) -> Verdict:
+    """A second LLM judges the question."""
+    return verifier.invoke(
         {
             "text": text,
-            "enunt": q.enunt,
-            "variante": "\n".join(f"{chr(65 + i)}. {v}" for i, v in enumerate(q.variante)),
-            "corecta": f"{chr(65 + q.index_corect)}. {q.variante[q.index_corect]}",
+            "question": q.question,
+            "options": "\n".join(f"{chr(65 + i)}. {o}" for i, o in enumerate(q.options)),
+            "marked_correct": f"{chr(65 + q.correct_index)}. {q.options[q.correct_index]}",
         }
     )
 
 
-def genereaza_quiz(
-    bucati: list[Bucata],
+def generate_quiz(
+    chunks: list[Chunk],
     total: int,
-    progres: Callable[[float, str], None] | None = None,
-) -> list[IntrebareQuiz]:
-    """Tot materialul -> quiz cu `total` întrebări verificate.
+    progress: Callable[[float, str], None] | None = None,
+) -> list[QuizQuestion]:
+    """All the material -> a quiz with `total` verified questions.
 
-    Întrebările sunt fără duplicate și au variantele amestecate.
-    `progres(fractie, mesaj)` e apelată după fiecare bucată; implicit afișează în terminal.
+    The questions have no duplicates and their options are shuffled.
+    `progress(fraction, message)` is called after each chunk; by default it prints to the terminal.
     """
-    if progres is None:
+    if progress is None:
 
-        def progres(fractie: float, mesaj: str) -> None:
-            print(mesaj)
+        def progress(fraction: float, message: str) -> None:
+            print(message)
 
-    chain = construieste_chain().with_retry(stop_after_attempt=3)
-    verificator = construieste_verificator().with_retry(stop_after_attempt=2)
+    chain = build_chain().with_retry(stop_after_attempt=3)
+    verifier = build_verifier().with_retry(stop_after_attempt=2)
     rng = random.Random()
-    quiz: list[IntrebareQuiz] = []
-    vazute: set[str] = set()
-    respinse = 0
-    restanta = 0
+    quiz: list[QuizQuestion] = []
+    seen: set[str] = set()
+    rejected = 0
+    carry_over = 0
 
-    plan = planifica(bucati, total)
-    for i, (bucata, n) in enumerate(plan, start=1):
-        n_tinta = n + restanta
-        progres(
-            (i - 1) / len(plan),
-            f"[{i}/{len(plan)}] Generez {n_tinta} întrebări din {bucata.sursa}...",
+    chunk_plan = plan(chunks, total)
+    for i, (chunk, n) in enumerate(chunk_plan, start=1):
+        n_target = n + carry_over
+        progress(
+            (i - 1) / len(chunk_plan),
+            f"[{i}/{len(chunk_plan)}] Generating {n_target} questions from {chunk.source}...",
         )
         try:
-            deja = "\n".join(f"- {q.enunt}" for q in quiz) or "(niciuna încă)"
-            rezultat = chain.invoke({"text": bucata.text, "n": n_tinta + 1, "deja_generate": deja})
+            existing = "\n".join(f"- {q.question}" for q in quiz) or "(none yet)"
+            result = chain.invoke({"text": chunk.text, "n": n_target + 1, "existing_questions": existing})
         except RateLimitError:
-            progres(i / len(plan), "Limita Groq a fost atinsă. Mă opresc aici.")
-            restanta = n_tinta
+            progress(i / len(chunk_plan), "Groq rate limit reached. Stopping here.")
+            carry_over = n_target
             break
         except Exception as e:
-            print(f"   Eroare, sar peste această bucată: {e}")
-            restanta = n_tinta
+            print(f"   Error, skipping this chunk: {e}")
+            carry_over = n_target
             continue
 
-        acceptate = 0
-        for q in rezultat.intrebari:
-            if acceptate == n_tinta:
+        accepted = 0
+        for q in result.questions:
+            if accepted == n_target:
                 break
 
-            cheie = " ".join(q.enunt.lower().split())
-            if cheie in vazute:
+            key = " ".join(q.question.lower().split())
+            if key in seen:
                 continue
 
-            if are_fraze_interzise(q):
-                respinse += 1
-                print(f"   ✗ Respinsă (formulare): {q.enunt}")
+            if has_forbidden_phrases(q):
+                rejected += 1
+                print(f"   ✗ Rejected (wording): {q.question}")
                 continue
 
             try:
-                verdict = verifica(verificator, q, bucata.text)
+                verdict = verify(verifier, q, chunk.text)
             except Exception:
                 verdict = None
 
-            if verdict is not None and not verdict.acceptata:
-                respinse += 1
-                print(f"   ✗ Respinsă (verificare): {q.enunt}\n     Motiv: {verdict.motiv}")
+            if verdict is not None and not verdict.accepted:
+                rejected += 1
+                print(f"   ✗ Rejected (verification): {q.question}\n     Reason: {verdict.reason}")
                 continue
 
-            vazute.add(cheie)
-            intrebare_quiz = IntrebareQuiz(**q.model_dump(), sursa=bucata.sursa)
-            quiz.append(amesteca(intrebare_quiz, rng))
-            acceptate += 1
+            seen.add(key)
+            quiz_question = QuizQuestion(**q.model_dump(), source=chunk.source)
+            quiz.append(shuffle_options(quiz_question, rng))
+            accepted += 1
 
-        restanta = n_tinta - acceptate
+        carry_over = n_target - accepted
 
-    progres(1.0, f"Gata: {len(quiz)} întrebări ({respinse} respinse la verificare).")
+    progress(1.0, f"Done: {len(quiz)} questions ({rejected} rejected during verification).")
     return quiz

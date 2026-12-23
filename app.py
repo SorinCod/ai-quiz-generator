@@ -3,25 +3,25 @@ from pathlib import Path
 import streamlit as st
 
 from src import config
-from src.export import exporta_pdf
-from src.generator import genereaza_quiz
-from src.ingestion import citeste_fisiere, imparte_documente
+from src.export import export_pdf
+from src.generator import generate_quiz
+from src.ingestion import read_files, split_documents
 from src.repository import QuizRepository
 
-st.set_page_config(page_title="Generator de quiz-uri", page_icon=":material/quiz:")
+st.set_page_config(page_title="Quiz generator", page_icon=":material/quiz:")
 
-LATIME_SIDEBAR = 320
+SIDEBAR_WIDTH = 320
 
 st.markdown(
     f"""
     <style>
-    /* bara laterală are lățime fixă cât timp e deschisă */
+    /* the sidebar has a fixed width while it is open */
     section[data-testid="stSidebar"][data-collapsed="false"] {{
-        width: {LATIME_SIDEBAR}px !important;
-        min-width: {LATIME_SIDEBAR}px !important;
-        max-width: {LATIME_SIDEBAR}px !important;
+        width: {SIDEBAR_WIDTH}px !important;
+        min-width: {SIDEBAR_WIDTH}px !important;
+        max-width: {SIDEBAR_WIDTH}px !important;
     }}
-    /* ascundem „mânerul” cu care se trage de marginea barei laterale */
+    /* hide the handle used to drag the edge of the sidebar */
     div:has(> [data-testid="stSidebarResizeHandle"]) {{
         display: none !important;
     }}
@@ -37,207 +37,207 @@ def get_repo() -> QuizRepository:
 
 
 repo = get_repo()
-st.session_state.setdefault("generare_in_curs", False)
-in_curs = st.session_state["generare_in_curs"]
+st.session_state.setdefault("generating", False)
+generating = st.session_state["generating"]
 
 
-def deschide_quiz(quiz_id: int, intrebari, titlu: str) -> None:
-    """Pune un quiz în session_state, pregătit pentru o încercare nouă."""
-    st.session_state["quiz"] = intrebari
-    st.session_state["quiz_titlu"] = titlu
+def open_quiz(quiz_id: int, questions, title: str) -> None:
+    """Puts a quiz in session_state, ready for a new attempt."""
+    st.session_state["quiz"] = questions
+    st.session_state["quiz_title"] = title
     st.session_state["quiz_id"] = quiz_id
-    st.session_state["incercare"] = 0
-    st.session_state["trimis"] = False
+    st.session_state["attempt"] = 0
+    st.session_state["submitted"] = False
 
 
-def anunta(tip: str, text: str) -> None:
-    """Păstrează un mesaj ca să fie afișat și după st.rerun()."""
-    st.session_state.setdefault("mesaje", []).append((tip, text))
+def notify(kind: str, text: str) -> None:
+    """Keeps a message so it is still shown after st.rerun()."""
+    st.session_state.setdefault("messages", []).append((kind, text))
 
 
-def nume_fisier(titlu: str) -> str:
-    """Transformă titlul quiz-ului într-un nume de fișier sigur."""
-    curat = "".join(c if c.isalnum() or c in " -_" else "_" for c in titlu).strip()
-    return curat or "quiz"
+def safe_filename(title: str) -> str:
+    """Turns the quiz title into a safe file name."""
+    clean = "".join(c if c.isalnum() or c in " -_" else "_" for c in title).strip()
+    return clean or "quiz"
 
 
-def titlu_automat(nume_fisiere: list[str]) -> str:
-    nume = [Path(n).stem for n in nume_fisiere]
-    titlu = ", ".join(nume)
-    return titlu if len(titlu) <= 60 else titlu[:57] + "..."
+def default_title(file_names: list[str]) -> str:
+    names = [Path(n).stem for n in file_names]
+    title = ", ".join(names)
+    return title if len(title) <= 60 else title[:57] + "..."
 
 
-def ruleaza_generarea(fisiere, titlu: str, numar_intrebari: int) -> None:
-    """Citește fișierele, generează quiz-ul, îl salvează și îl deschide."""
+def run_generation(files, title: str, num_questions: int) -> None:
+    """Reads the files, generates the quiz, saves it and opens it."""
     try:
-        with st.status("Generez quiz-ul...", expanded=True) as status:
-            st.write("Citesc fișierele...")
-            documente, avertismente = citeste_fisiere([(f.name, f.getvalue()) for f in fisiere])
-            for avertisment in avertismente:
-                st.warning(avertisment)
-                anunta("warning", avertisment)
+        with st.status("Generating the quiz...", expanded=True) as status:
+            st.write("Reading the files...")
+            documents, warnings = read_files([(f.name, f.getvalue()) for f in files])
+            for warning in warnings:
+                st.warning(warning)
+                notify("warning", warning)
 
-            bucati = imparte_documente(documente)
-            if not bucati:
-                anunta("error", "Nu am găsit text în fișierele încărcate.")
+            chunks = split_documents(documents)
+            if not chunks:
+                notify("error", "No text was found in the uploaded files.")
                 return
 
-            st.write(f"Am citit {len(documente)} documente ({len(bucati)} bucăți de text).")
-            bara = st.progress(0.0)
-            quiz = genereaza_quiz(
-                bucati,
-                numar_intrebari,
-                progres=lambda fractie, mesaj: bara.progress(fractie, text=mesaj),
+            st.write(f"Read {len(documents)} documents ({len(chunks)} chunks of text).")
+            bar = st.progress(0.0)
+            quiz = generate_quiz(
+                chunks,
+                num_questions,
+                progress=lambda fraction, message: bar.progress(fraction, text=message),
             )
             if not quiz:
-                anunta("error", "Nu s-a putut genera nicio întrebare.")
+                notify("error", "No questions could be generated.")
                 return
 
-            titlu_final = titlu.strip() or titlu_automat([f.name for f in fisiere])
-            quiz_id = repo.adauga(titlu_final, quiz)
-            status.update(label="Gata", state="complete")
+            final_title = title.strip() or default_title([f.name for f in files])
+            quiz_id = repo.add(final_title, quiz)
+            status.update(label="Done", state="complete")
 
-        deschide_quiz(quiz_id, quiz, titlu_final)
-        anunta("success", f"Quiz salvat: {titlu_final} ({len(quiz)} întrebări)")
+        open_quiz(quiz_id, quiz, final_title)
+        notify("success", f"Quiz saved: {final_title} ({len(quiz)} questions)")
     except Exception as e:
-        anunta("error", f"Generarea a eșuat: {e}")
+        notify("error", f"Generation failed: {e}")
     finally:
-        st.session_state["generare_in_curs"] = False
+        st.session_state["generating"] = False
 
 
-# ------------------------------------------------------------ bara laterală
+# ------------------------------------------------------------ sidebar
 
 with st.sidebar:
-    st.header("Quiz-urile mele")
-    salvate = repo.citeste_toate()
-    if not salvate:
-        st.caption("Niciun quiz salvat încă.")
+    st.header("My quizzes")
+    saved = repo.list_all()
+    if not saved:
+        st.caption("No saved quizzes yet.")
 
-    for q in salvate:
-        col_deschide, col_sterge = st.columns([5, 1])
-        eticheta = f"{q['titlu']}  \n{q['nr_intrebari']} întrebări · {q['creat_la']}"
-        if col_deschide.button(
-            eticheta, key=f"deschide_{q['id']}", use_container_width=True, disabled=in_curs
+    for q in saved:
+        col_open, col_delete = st.columns([5, 1])
+        label = f"{q['title']}  \n{q['question_count']} questions · {q['created_at']}"
+        if col_open.button(
+            label, key=f"open_{q['id']}", use_container_width=True, disabled=generating
         ):
-            deschide_quiz(q["id"], repo.citeste(q["id"]), q["titlu"])
+            open_quiz(q["id"], repo.get(q["id"]), q["title"])
             st.rerun()
-        if col_sterge.button(
+        if col_delete.button(
             "",
             icon=":material/close:",
-            key=f"sterge_{q['id']}",
-            help="Șterge quiz-ul",
-            disabled=in_curs,
+            key=f"delete_{q['id']}",
+            help="Delete the quiz",
+            disabled=generating,
         ):
-            repo.sterge(q["id"])
+            repo.delete(q["id"])
             if st.session_state.get("quiz_id") == q["id"]:
                 st.session_state.pop("quiz", None)
                 st.session_state.pop("quiz_id", None)
             st.rerun()
 
 
-# ------------------------------------------------------------ încărcare și generare
+# ------------------------------------------------------------ upload and generation
 
-st.title("Generator de quiz-uri din cursuri")
+st.title("Quiz generator from courses")
 
-for tip, text in st.session_state.pop("mesaje", []):
-    getattr(st, tip)(text)
+for kind, text in st.session_state.pop("messages", []):
+    getattr(st, kind)(text)
 
-fisiere = st.file_uploader(
-    "Încarcă cursurile (PDF sau arhivă ZIP)",
+files = st.file_uploader(
+    "Upload the courses (PDF or ZIP archive)",
     type=["pdf", "zip"],
     accept_multiple_files=True,
-    key="fisiere",
-    disabled=in_curs,
+    key="files",
+    disabled=generating,
 )
-titlu = st.text_input(
-    "Titlul quiz-ului (opțional)",
-    placeholder="Se generează din numele fișierelor",
-    key="titlu",
-    disabled=in_curs,
+title = st.text_input(
+    "Quiz title (optional)",
+    placeholder="Generated from the file names",
+    key="title",
+    disabled=generating,
 )
 
-col_numar, col_buton = st.columns([3, 1], vertical_alignment="bottom")
-numar_intrebari = col_numar.slider(
-    "Număr de întrebări",
+col_count, col_button = st.columns([3, 1], vertical_alignment="bottom")
+num_questions = col_count.slider(
+    "Number of questions",
     min_value=5,
     max_value=30,
     value=10,
     step=1,
-    key="numar_intrebari",
-    disabled=in_curs,
+    key="num_questions",
+    disabled=generating,
 )
 
-if not in_curs:
-    if col_buton.button(
-        "Generează quiz", type="primary", disabled=not fisiere, use_container_width=True
+if not generating:
+    if col_button.button(
+        "Generate quiz", type="primary", disabled=not files, use_container_width=True
     ):
-        st.session_state["generare_in_curs"] = True
+        st.session_state["generating"] = True
         st.rerun()
 else:
-    if col_buton.button("Anulează", icon=":material/close:", use_container_width=True):
-        st.session_state["generare_in_curs"] = False
-        anunta("info", "Generarea a fost anulată.")
+    if col_button.button("Cancel", icon=":material/close:", use_container_width=True):
+        st.session_state["generating"] = False
+        notify("info", "Generation was cancelled.")
         st.rerun()
 
-    ruleaza_generarea(fisiere, titlu, numar_intrebari)
+    run_generation(files, title, num_questions)
     st.rerun()
 
 
-# ------------------------------------------------------------ quiz-ul
+# ------------------------------------------------------------ the quiz
 
 quiz = st.session_state.get("quiz")
 
 if quiz:
     st.divider()
     quiz_id = st.session_state["quiz_id"]
-    incercare = st.session_state["incercare"]
-    titlu_quiz = st.session_state["quiz_titlu"]
+    attempt = st.session_state["attempt"]
+    quiz_title = st.session_state["quiz_title"]
 
-    col_titlu, col_pdf = st.columns([3, 1], vertical_alignment="center")
-    col_titlu.subheader(titlu_quiz)
+    col_title, col_pdf = st.columns([3, 1], vertical_alignment="center")
+    col_title.subheader(quiz_title)
     col_pdf.download_button(
-        "Descarcă PDF",
-        data=exporta_pdf(titlu_quiz, quiz),
-        file_name=f"{nume_fisier(titlu_quiz)}.pdf",
+        "Download PDF",
+        data=export_pdf(quiz_title, quiz),
+        file_name=f"{safe_filename(quiz_title)}.pdf",
         mime="application/pdf",
         icon=":material/picture_as_pdf:",
         use_container_width=True,
     )
 
-    with st.form(f"formular_{quiz_id}_{incercare}"):
-        alegeri = []
+    with st.form(f"form_{quiz_id}_{attempt}"):
+        choices = []
         for nr, q in enumerate(quiz, start=1):
-            optiuni = [f"{chr(65 + i)}. {v}" for i, v in enumerate(q.variante)]
-            alegere = st.radio(
-                f"**{nr}. {q.enunt}**",
-                optiuni,
+            options = [f"{chr(65 + i)}. {o}" for i, o in enumerate(q.options)]
+            choice = st.radio(
+                f"**{nr}. {q.question}**",
+                options,
                 index=None,
-                key=f"q{quiz_id}_{incercare}_{nr}",
+                key=f"q{quiz_id}_{attempt}_{nr}",
             )
-            alegeri.append(None if alegere is None else optiuni.index(alegere))
+            choices.append(None if choice is None else options.index(choice))
 
-        trimis = st.form_submit_button("Verifică răspunsurile")
+        submitted = st.form_submit_button("Check answers")
 
-    if trimis:
-        st.session_state["trimis"] = True
-        st.session_state["alegeri"] = alegeri
+    if submitted:
+        st.session_state["submitted"] = True
+        st.session_state["choices"] = choices
 
-    if st.session_state.get("trimis"):
-        alegeri = st.session_state["alegeri"]
-        corecte = sum(1 for q, a in zip(quiz, alegeri) if a == q.index_corect)
-        st.metric("Scor", f"{corecte} / {len(quiz)}", f"{corecte / len(quiz):.0%}")
+    if st.session_state.get("submitted"):
+        choices = st.session_state["choices"]
+        correct = sum(1 for q, a in zip(quiz, choices) if a == q.correct_index)
+        st.metric("Score", f"{correct} / {len(quiz)}", f"{correct / len(quiz):.0%}")
 
-        for nr, (q, a) in enumerate(zip(quiz, alegeri), start=1):
-            raspuns_corect = f"{chr(65 + q.index_corect)}. {q.variante[q.index_corect]}"
-            if a == q.index_corect:
-                st.success(f"**{nr}. Corect!** {raspuns_corect}")
+        for nr, (q, a) in enumerate(zip(quiz, choices), start=1):
+            correct_answer = f"{chr(65 + q.correct_index)}. {q.options[q.correct_index]}"
+            if a == q.correct_index:
+                st.success(f"**{nr}. Correct!** {correct_answer}")
             elif a is None:
-                st.warning(f"**{nr}. Fără răspuns.** Corect era: {raspuns_corect}")
+                st.warning(f"**{nr}. No answer.** The correct answer was: {correct_answer}")
             else:
-                st.error(f"**{nr}. Greșit.** Corect era: {raspuns_corect}")
-            st.caption(f"{q.explicatie}  \nSursa: {q.sursa}")
+                st.error(f"**{nr}. Wrong.** The correct answer was: {correct_answer}")
+            st.caption(f"{q.explanation}  \nSource: {q.source}")
 
-        if st.button("Reia quiz-ul", icon=":material/replay:"):
-            st.session_state["incercare"] += 1
-            st.session_state["trimis"] = False
+        if st.button("Retake the quiz", icon=":material/replay:"):
+            st.session_state["attempt"] += 1
+            st.session_state["submitted"] = False
             st.rerun()

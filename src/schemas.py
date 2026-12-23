@@ -1,52 +1,52 @@
 from pydantic import BaseModel, Field
 
 
-class Intrebare(BaseModel):
-    enunt: str = Field(description="Întrebarea, formulată clar și complet")
-    variante: list[str] = Field(
-        description="Exact 4 variante de răspuns, fără litere (A, B...) în față",
+class Question(BaseModel):
+    question: str = Field(description="The question, worded clearly and completely")
+    options: list[str] = Field(
+        description="Exactly 4 answer options, without letters (A, B...) in front",
         min_length=4,
         max_length=4,
     )
-    index_corect: int = Field(description="Poziția variantei corecte: 0, 1, 2 sau 3", ge=0, le=3)
-    explicatie: str = Field(
-        description="De ce e corectă varianta, pe baza textului, în 1-2 propoziții"
+    correct_index: int = Field(description="Position of the correct option: 0, 1, 2 or 3", ge=0, le=3)
+    explanation: str = Field(
+        description="Why the option is correct, based on the text, in 1-2 sentences"
     )
 
 
-class SetIntrebari(BaseModel):
-    intrebari: list[Intrebare]
+class QuestionSet(BaseModel):
+    questions: list[Question]
 
 
 class Verdict(BaseModel):
-    motiv: str = Field(description="Analiza pe scurt a întrebării, în română")
-    un_singur_raspuns_corect: bool = Field(
+    reason: str = Field(description="A brief analysis of the question, in English")
+    single_correct_answer: bool = Field(
         description=(
-            "Exact o variantă este corectă; "
-            "nicio altă variantă nu este și ea corectă sau parțial corectă"
+            "Exactly one option is correct; "
+            "no other option is also correct or partially correct"
         )
     )
-    raspuns_marcat_corect: bool = Field(
-        description="Varianta marcată drept corectă este într-adevăr corectă"
+    marked_answer_is_correct: bool = Field(
+        description="The option marked as correct is indeed correct"
     )
-    se_bazeaza_pe_text: bool = Field(
-        description="La întrebare se poate răspunde folosind informațiile din text"
+    answerable_from_text: bool = Field(
+        description="The question can be answered using the information in the text"
     )
-    enuntul_nu_dezvaluie_raspunsul: bool = Field(
-        description="Enunțul NU conține răspunsul corect sau un indiciu evident spre el"
+    question_does_not_reveal_answer: bool = Field(
+        description="The question does NOT contain the correct answer or an obvious hint towards it"
     )
 
     @property
-    def acceptata(self) -> bool:
+    def accepted(self) -> bool:
         return (
-            self.un_singur_raspuns_corect
-            and self.raspuns_marcat_corect
-            and self.se_bazeaza_pe_text
-            and self.enuntul_nu_dezvaluie_raspunsul
+            self.single_correct_answer
+            and self.marked_answer_is_correct
+            and self.answerable_from_text
+            and self.question_does_not_reveal_answer
         )
 
 
-class IntrebareQuiz(Intrebare):
-    """Întrebarea finală din quiz: tot ce are Intrebare, plus sursa."""
+class QuizQuestion(Question):
+    """The final question in the quiz: everything Question has, plus the source."""
 
-    sursa: str = ""
+    source: str = ""

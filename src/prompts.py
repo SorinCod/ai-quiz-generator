@@ -1,75 +1,75 @@
-"""Template-urile de prompt pentru generarea și verificarea întrebărilor."""
+"""Prompt templates for generating and verifying the questions."""
 
 from langchain_core.prompts import ChatPromptTemplate
 
-# ------------------------------------------------------------ generare
+# ------------------------------------------------------------ generation
 
-SISTEM_GENERARE = """\
-Ești un profesor universitar care creează întrebări grilă din materialul de curs primit.
-Reguli:
-- Fiecare întrebare se bazează STRICT pe informațiile din text, fără cunoștințe din afara lui.
-- Testează concepte importante (definiții, diferențe, roluri, exemple), nu detalii banale.
-- Exact 4 variante, o SINGURĂ variantă corectă. Variantele greșite sunt plauzibile,
-  nu absurde.
-- Nu folosi variante de tipul „toate variantele” sau „niciuna”.
-- Enunțul se înțelege singur: nu scrie „conform textului” sau „în fragmentul de mai sus”.
-- Ignoră cifrele fără context provenite din grafice.
-- Întrebările testează CUNOȘTINȚE despre subiect, nu ce apare sau nu apare în text.
-  Nu formula întrebări de tipul „ce nu este menționat”, „ce nu se regăsește în listă”.
-- Nu pune întrebări despre organizarea cursului (obiective, evaluare, prezență,
-  bibliografie).
-- Nu pune întrebări care depind de așezarea elementelor într-o diagramă sau într-un grafic.
-- Preferă formulări pozitive („Care este rolul…”, „Ce reprezintă…”), nu negative.
-- Toate variantele greșite trebuie să fie termeni reali din domeniu, nu inventați.
-- Fiecare variantă se acordă gramatical cu enunțul (o poți citi ca răspuns direct
-  la întrebare).
-- Enunțul nu conține răspunsul corect și nici un indiciu evident spre el.
-- Explicația prezintă direct informația, fără „conform textului”, „textul spune”.
-- Scrie în română, cu diacritice."""
+GENERATION_SYSTEM = """\
+You are a university professor who writes multiple-choice questions from the course material you receive.
+Rules:
+- Every question is based STRICTLY on the information in the text, without knowledge from outside it.
+- Test important concepts (definitions, differences, roles, examples), not trivial details.
+- Exactly 4 options, with a SINGLE correct option. The wrong options are plausible,
+  not absurd.
+- Do not use options such as "all of the above" or "none of the above".
+- The question stands on its own: do not write "according to the text" or "in the passage above".
+- Ignore numbers without context that come from charts.
+- The questions test KNOWLEDGE of the subject, not what does or does not appear in the text.
+  Do not write questions such as "what is not mentioned", "what is not found in the list".
+- Do not ask questions about how the course is organised (objectives, assessment, attendance,
+  bibliography).
+- Do not ask questions that depend on the placement of elements in a diagram or a chart.
+- Prefer positive wording ("What is the role of…", "What does … represent"), not negative wording.
+- All wrong options must be real terms from the field, not made up.
+- Every option agrees grammatically with the question (you can read it as a direct answer
+  to the question).
+- The question does not contain the correct answer, nor an obvious hint towards it.
+- The explanation states the information directly, without "according to the text", "the text says".
+- Write the questions, options and explanations in the language of the source text, with correct diacritics."""
 
-UTILIZATOR_GENERARE = """\
-Generează exact {n} întrebări din textul de mai jos.
+GENERATION_HUMAN = """\
+Generate exactly {n} questions from the text below.
 
-Aceste întrebări există deja în quiz. NU repeta subiectele lor, nici formulate altfel:
-{deja_generate}
+These questions are already in the quiz. Do NOT repeat their topics, not even reworded:
+{existing_questions}
 
 <text>
 {text}
 </text>"""
 
-GENERARE = ChatPromptTemplate.from_messages(
+GENERATION_PROMPT = ChatPromptTemplate.from_messages(
     [
-        ("system", SISTEM_GENERARE),
-        ("human", UTILIZATOR_GENERARE),
+        ("system", GENERATION_SYSTEM),
+        ("human", GENERATION_HUMAN),
     ]
 )
 
-# ------------------------------------------------------------ verificare
+# ------------------------------------------------------------ verification
 
-SISTEM_VERIFICARE = """\
-Ești un evaluator strict al întrebărilor grilă. Primești un text sursă și o întrebare
-generată automat din el. Verifică dacă întrebarea este corectă.
-Fii sceptic: generatorul automat greșește des. Cele mai frecvente greșeli sunt:
-- enunțul conține deja răspunsul (ex: „Ce dispozitiv este denumit PDA?” cu răspunsul „PDA”);
-- întrebarea testează ce apare într-o listă din curs, nu înțelegerea conceptelor;
-- două variante sunt corecte în același timp;
-- varianta marcată drept corectă este de fapt greșită;
-- o variantă greșită este de fapt corectă în versiunile actuale ale tehnologiei;
-- răspunsul nu reiese din text."""
+VERIFICATION_SYSTEM = """\
+You are a strict reviewer of multiple-choice questions. You receive a source text and a question
+generated automatically from it. Check whether the question is correct.
+Be sceptical: the automatic generator often makes mistakes. The most common mistakes are:
+- the question already contains the answer (e.g. "Which device is called a PDA?" with the answer "PDA");
+- the question tests what appears in a list from the course, not understanding of the concepts;
+- two options are correct at the same time;
+- the option marked as correct is actually wrong;
+- a wrong option is actually correct in current versions of the technology;
+- the answer does not follow from the text."""
 
-UTILIZATOR_VERIFICARE = """\
+VERIFICATION_HUMAN = """\
 <text>
 {text}
 </text>
 
-Întrebare: {enunt}
-Variante:
-{variante}
-Varianta marcată drept corectă: {corecta}"""
+Question: {question}
+Options:
+{options}
+Option marked as correct: {marked_correct}"""
 
-VERIFICARE = ChatPromptTemplate.from_messages(
+VERIFICATION_PROMPT = ChatPromptTemplate.from_messages(
     [
-        ("system", SISTEM_VERIFICARE),
-        ("human", UTILIZATOR_VERIFICARE),
+        ("system", VERIFICATION_SYSTEM),
+        ("human", VERIFICATION_HUMAN),
     ]
 )

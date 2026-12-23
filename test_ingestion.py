@@ -2,17 +2,17 @@ import sys
 import time
 from pathlib import Path
 
-from src.ingestion import citeste_pdf, imparte_in_bucati
+from src.ingestion import read_pdf, split_into_chunks
 
-cale = Path(sys.argv[1])
+path = Path(sys.argv[1])
 
 start = time.time()
-text = citeste_pdf(cale.read_bytes())
-print(f"Caractere extrase: {len(text)} în {time.time() - start:.1f} secunde")
+text = read_pdf(path.read_bytes())
+print(f"Characters extracted: {len(text)} in {time.time() - start:.1f} seconds")
 
-bucati = imparte_in_bucati(text)
-print(f"Număr de bucăți: {len(bucati)}")
+chunks = split_into_chunks(text)
+print(f"Number of chunks: {len(chunks)}")
 
-for i, bucata in enumerate(bucati[:2], start=1):
-    print(f"\n--- Bucata {i} ({len(bucata)} caractere) ---")
-    print(bucata[:400], "...")
+for i, chunk in enumerate(chunks[:2], start=1):
+    print(f"\n--- Chunk {i} ({len(chunk)} characters) ---")
+    print(chunk[:400], "...")

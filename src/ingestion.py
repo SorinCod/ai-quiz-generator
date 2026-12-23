@@ -16,125 +16,125 @@ if Path(config.TESSERACT_CMD).exists():
 
 
 @dataclass
-class Bucata:
+class Chunk:
     text: str
-    sursa: str  # din ce fișier vine, ex: "cursuri.zip/Curs3.pdf"
+    source: str  # which file it comes from, e.g. "courses.zip/Course3.pdf"
 
 
-# ------------------------------------------------------------ un singur PDF
+# ------------------------------------------------------------ a single PDF
 
 
-def citeste_pdf(date: bytes) -> str:
-    """Extrage textul din PDF. Paginile fără text (imagini) trec prin OCR."""
-    pagini = []
-    with pymupdf.open(stream=date, filetype="pdf") as doc:
-        for pagina in doc:
-            text = pagina.get_text().strip()
+def read_pdf(data: bytes) -> str:
+    """Extracts the text from a PDF. Pages without text (images) go through OCR."""
+    pages = []
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        for page in doc:
+            text = page.get_text().strip()
             if len(text) < config.MIN_TEXT_PER_PAGE:
-                text = ocr_pagina(pagina)
-            pagini.append(text)
-    return "\n\n".join(pagini)
+                text = ocr_page(page)
+            pages.append(text)
+    return "\n\n".join(pages)
 
 
-def ocr_pagina(pagina: pymupdf.Page) -> str:
-    """Transformă pagina în imagine și o citește cu Tesseract."""
-    pix = pagina.get_pixmap(dpi=config.OCR_DPI)
-    imagine = Image.open(io.BytesIO(pix.tobytes("png")))
-    return pytesseract.image_to_string(imagine, lang=config.OCR_LANG).strip()
+def ocr_page(page: pymupdf.Page) -> str:
+    """Renders the page as an image and reads it with Tesseract."""
+    pix = page.get_pixmap(dpi=config.OCR_DPI)
+    image = Image.open(io.BytesIO(pix.tobytes("png")))
+    return pytesseract.image_to_string(image, lang=config.OCR_LANG).strip()
 
 
-def citeste_pdf_cu_cache(date: bytes) -> str:
-    """Ca citeste_pdf, dar salvează rezultatul pe disc ca să nu refacem OCR-ul."""
-    amprenta = hashlib.sha256(date).hexdigest()
-    fisier_cache = config.CACHE_DIR / f"{amprenta}.txt"
+def read_pdf_cached(data: bytes) -> str:
+    """Like read_pdf, but saves the result to disk so the OCR is not redone."""
+    fingerprint = hashlib.sha256(data).hexdigest()
+    cache_file = config.CACHE_DIR / f"{fingerprint}.txt"
 
-    if fisier_cache.exists():
-        return fisier_cache.read_text(encoding="utf-8")
+    if cache_file.exists():
+        return cache_file.read_text(encoding="utf-8")
 
-    text = citeste_pdf(date)
+    text = read_pdf(data)
     config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    fisier_cache.write_text(text, encoding="utf-8")
+    cache_file.write_text(text, encoding="utf-8")
     return text
 
 
-# ------------------------------------------------------------ mai multe fișiere
+# ------------------------------------------------------------ several files
 
 
-def citeste_fisiere(
-    fisiere: list[tuple[str, bytes]],
+def read_files(
+    files: list[tuple[str, bytes]],
 ) -> tuple[list[tuple[str, str]], list[str]]:
-    """Primește (nume, conținut) pentru fiecare fișier.
+    """Takes (name, content) for each file.
 
-    Returnează documentele citite și lista de avertismente.
+    Returns the documents read and the list of warnings.
     """
-    documente: list[tuple[str, str]] = []
-    avertismente: list[str] = []
-    for nume, date in fisiere:
-        _adauga_fisier(nume, date, documente, avertismente, in_arhiva=False)
-    return documente, avertismente
+    documents: list[tuple[str, str]] = []
+    warnings: list[str] = []
+    for name, data in files:
+        _add_file(name, data, documents, warnings, in_archive=False)
+    return documents, warnings
 
 
-def _adauga_fisier(nume, date, documente, avertismente, in_arhiva):
-    extensie = Path(nume).suffix.lower()
+def _add_file(name, data, documents, warnings, in_archive):
+    extension = Path(name).suffix.lower()
 
-    if extensie == ".pdf":
+    if extension == ".pdf":
         try:
-            text = citeste_pdf_cu_cache(date)
+            text = read_pdf_cached(data)
         except Exception as e:
-            avertismente.append(f"{nume}: nu a putut fi citit ({e}).")
+            warnings.append(f"{name}: could not be read ({e}).")
             return
         if len(text.strip()) < config.MIN_CHUNK_CHARS:
-            avertismente.append(f"{nume}: aproape fără text, ignorat.")
+            warnings.append(f"{name}: almost no text, skipped.")
             return
-        documente.append((nume, text))
+        documents.append((name, text))
 
-    elif extensie == ".zip":
-        if in_arhiva:
-            avertismente.append(f"{nume}: arhivă în arhivă, ignorată.")
+    elif extension == ".zip":
+        if in_archive:
+            warnings.append(f"{name}: archive inside an archive, skipped.")
             return
-        _deschide_zip(nume, date, documente, avertismente)
+        _open_zip(name, data, documents, warnings)
 
     else:
-        avertismente.append(f"{nume}: format nesuportat, ignorat.")
+        warnings.append(f"{name}: unsupported format, skipped.")
 
 
-def _deschide_zip(nume, date, documente, avertismente):
+def _open_zip(name, data, documents, warnings):
     try:
-        arhiva = zipfile.ZipFile(io.BytesIO(date))
+        archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
-        avertismente.append(f"{nume}: arhivă coruptă sau nu e .zip.")
+        warnings.append(f"{name}: corrupt archive or not a .zip.")
         return
 
-    with arhiva:
-        for info in sorted(arhiva.infolist(), key=lambda i: i.filename):
+    with archive:
+        for info in sorted(archive.infolist(), key=lambda i: i.filename):
             if info.is_dir() or info.filename.startswith("__MACOSX"):
                 continue
-            _adauga_fisier(
-                f"{nume}/{info.filename}",
-                arhiva.read(info),
-                documente,
-                avertismente,
-                in_arhiva=True,
+            _add_file(
+                f"{name}/{info.filename}",
+                archive.read(info),
+                documents,
+                warnings,
+                in_archive=True,
             )
 
 
-# ------------------------------------------------------------ împărțire în bucăți
+# ------------------------------------------------------------ splitting into chunks
 
 
-def imparte_in_bucati(text: str) -> list[str]:
-    """Taie textul în bucăți de ~CHUNK_SIZE caractere."""
+def split_into_chunks(text: str) -> list[str]:
+    """Cuts the text into chunks of ~CHUNK_SIZE characters."""
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=config.CHUNK_SIZE,
         chunk_overlap=config.CHUNK_OVERLAP,
     )
-    bucati = splitter.split_text(text)
-    return [b for b in bucati if len(b) >= config.MIN_CHUNK_CHARS]
+    chunks = splitter.split_text(text)
+    return [c for c in chunks if len(c) >= config.MIN_CHUNK_CHARS]
 
 
-def imparte_documente(documente: list[tuple[str, str]]) -> list[Bucata]:
-    """Toate documentele -> o singură listă de bucăți, fiecare cu sursa ei."""
+def split_documents(documents: list[tuple[str, str]]) -> list[Chunk]:
+    """All the documents -> a single list of chunks, each with its source."""
     return [
-        Bucata(text=bucata, sursa=nume)
-        for nume, text in documente
-        for bucata in imparte_in_bucati(text)
+        Chunk(text=chunk, source=name)
+        for name, text in documents
+        for chunk in split_into_chunks(text)
     ]

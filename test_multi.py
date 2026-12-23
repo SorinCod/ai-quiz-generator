@@ -3,29 +3,29 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from src.generator import genereaza_quiz
-from src.ingestion import citeste_fisiere, imparte_documente
+from src.generator import generate_quiz
+from src.ingestion import read_files, split_documents
 
-fisiere = [(Path(cale).name, Path(cale).read_bytes()) for cale in sys.argv[1:]]
+files = [(Path(path).name, Path(path).read_bytes()) for path in sys.argv[1:]]
 
 start = time.time()
-documente, avertismente = citeste_fisiere(fisiere)
-bucati = imparte_documente(documente)
-print(f"{len(documente)} documente citite în {time.time() - start:.1f} secunde")
+documents, warnings = read_files(files)
+chunks = split_documents(documents)
+print(f"{len(documents)} documents read in {time.time() - start:.1f} seconds")
 
-for avertisment in avertismente:
-    print(f"⚠ {avertisment}")
+for warning in warnings:
+    print(f"⚠ {warning}")
 
-for sursa, numar in Counter(b.sursa for b in bucati).items():
-    print(f"   {sursa}: {numar} bucăți")
+for source, count in Counter(c.source for c in chunks).items():
+    print(f"   {source}: {count} chunks")
 print()
 
-quiz = genereaza_quiz(bucati, total=10)
+quiz = generate_quiz(chunks, total=10)
 
-print(f"\nQuiz cu {len(quiz)} întrebări:")
+print(f"\nQuiz with {len(quiz)} questions:")
 for nr, q in enumerate(quiz, start=1):
-    print(f"\n{nr}. {q.enunt}")
-    print(f"   (sursa: {q.sursa})")
-    for i, varianta in enumerate(q.variante):
-        marcaj = "✓" if i == q.index_corect else " "
-        print(f"   [{marcaj}] {chr(65 + i)}. {varianta}")
+    print(f"\n{nr}. {q.question}")
+    print(f"   (source: {q.source})")
+    for i, option in enumerate(q.options):
+        mark = "✓" if i == q.correct_index else " "
+        print(f"   [{mark}] {chr(65 + i)}. {option}")
