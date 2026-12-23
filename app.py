@@ -8,7 +8,7 @@ from src.generator import generate_quiz
 from src.ingestion import read_files, split_documents
 from src.repository import QuizRepository
 
-st.set_page_config(page_title="Quiz generator", page_icon=":material/quiz:")
+st.set_page_config(page_title="AI Quiz Generator", page_icon=":material/quiz:")
 
 SIDEBAR_WIDTH = 320
 
@@ -137,7 +137,7 @@ with st.sidebar:
 
 # ------------------------------------------------------------ upload and generation
 
-st.title("Quiz generator from courses")
+st.title("AI Quiz Generator")
 
 for kind, text in st.session_state.pop("messages", []):
     getattr(st, kind)(text)

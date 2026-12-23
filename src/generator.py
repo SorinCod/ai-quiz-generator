@@ -1,12 +1,15 @@
 import random
 from typing import Callable
 
-from groq import RateLimitError
+from groq import AuthenticationError, NotFoundError, PermissionDeniedError, RateLimitError
 
 from src import config, prompts
 from src.ingestion import Chunk
 from src.llm import get_llm
 from src.schemas import Question, QuizQuestion, QuestionSet, Verdict
+
+# Errors that would hit every request, so there is no point in trying the next chunk.
+STOP_ERRORS = (RateLimitError, AuthenticationError, PermissionDeniedError, NotFoundError)
 
 FORBIDDEN_PHRASES = (
     # Romanian (the quiz follows the language of the source text)
@@ -101,7 +104,9 @@ def generate_quiz(
 ) -> list[QuizQuestion]:
     """All the material -> a quiz with `total` verified questions.
 
-    The questions have no duplicates and their options are shuffled.
+    The questions have no duplicates and their options are shuffled. A question that
+    could not be verified is never added to the quiz.
+    Raises an error if nothing could be generated because of a failure.
     `progress(fraction, message)` is called after each chunk; by default it prints to the terminal.
     """
     if progress is None:
@@ -116,56 +121,70 @@ def generate_quiz(
     seen: set[str] = set()
     rejected = 0
     carry_over = 0
+    last_error: Exception | None = None
 
     chunk_plan = plan(chunks, total)
-    for i, (chunk, n) in enumerate(chunk_plan, start=1):
-        n_target = n + carry_over
-        progress(
-            (i - 1) / len(chunk_plan),
-            f"[{i}/{len(chunk_plan)}] Generating {n_target} questions from {chunk.source}...",
-        )
-        try:
+    try:
+        for i, (chunk, n) in enumerate(chunk_plan, start=1):
+            n_target = n + carry_over
+            progress(
+                (i - 1) / len(chunk_plan),
+                f"[{i}/{len(chunk_plan)}] Generating {n_target} questions from {chunk.source}...",
+            )
             existing = "\n".join(f"- {q.question}" for q in quiz) or "(none yet)"
-            result = chain.invoke({"text": chunk.text, "n": n_target + 1, "existing_questions": existing})
-        except RateLimitError:
-            progress(i / len(chunk_plan), "Groq rate limit reached. Stopping here.")
-            carry_over = n_target
-            break
-        except Exception as e:
-            print(f"   Error, skipping this chunk: {e}")
-            carry_over = n_target
-            continue
-
-        accepted = 0
-        for q in result.questions:
-            if accepted == n_target:
-                break
-
-            key = " ".join(q.question.lower().split())
-            if key in seen:
-                continue
-
-            if has_forbidden_phrases(q):
-                rejected += 1
-                print(f"   ✗ Rejected (wording): {q.question}")
-                continue
-
             try:
-                verdict = verify(verifier, q, chunk.text)
-            except Exception:
-                verdict = None
-
-            if verdict is not None and not verdict.accepted:
-                rejected += 1
-                print(f"   ✗ Rejected (verification): {q.question}\n     Reason: {verdict.reason}")
+                result = chain.invoke(
+                    {"text": chunk.text, "n": n_target + 1, "existing_questions": existing}
+                )
+            except STOP_ERRORS:
+                raise
+            except Exception as e:
+                print(f"   Error, skipping this chunk: {e}")
+                last_error = e
+                carry_over = n_target
                 continue
 
-            seen.add(key)
-            quiz_question = QuizQuestion(**q.model_dump(), source=chunk.source)
-            quiz.append(shuffle_options(quiz_question, rng))
-            accepted += 1
+            accepted = 0
+            for q in result.questions:
+                if accepted == n_target:
+                    break
 
-        carry_over = n_target - accepted
+                key = " ".join(q.question.lower().split())
+                if key in seen:
+                    continue
+
+                if has_forbidden_phrases(q):
+                    rejected += 1
+                    print(f"   ✗ Rejected (wording): {q.question}")
+                    continue
+
+                try:
+                    verdict = verify(verifier, q, chunk.text)
+                except STOP_ERRORS:
+                    raise
+                except Exception as e:
+                    rejected += 1
+                    print(f"   ✗ Rejected (could not be verified): {q.question}\n     Error: {e}")
+                    last_error = e
+                    continue
+
+                if not verdict.accepted:
+                    rejected += 1
+                    print(f"   ✗ Rejected (verification): {q.question}\n     Reason: {verdict.reason}")
+                    continue
+
+                seen.add(key)
+                quiz_question = QuizQuestion(**q.model_dump(), source=chunk.source)
+                quiz.append(shuffle_options(quiz_question, rng))
+                accepted += 1
+
+            carry_over = n_target - accepted
+    except RateLimitError as e:
+        print("   Groq rate limit reached, stopping here.")
+        last_error = e
+
+    if not quiz and last_error is not None:
+        raise last_error
 
     progress(1.0, f"Done: {len(quiz)} questions ({rejected} rejected during verification).")
     return quiz
